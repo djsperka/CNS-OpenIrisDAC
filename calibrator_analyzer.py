@@ -89,6 +89,28 @@ class CalibrationMeasurement:
     def dpisig(self):
         return self.cr - self.p4
 
+    def discard(self, sig:str):
+        """Remove one signal ('crsig' or 'dpisig') from this measurement, leaving the other intact.
+        Removing CR sets pupil to NaN; removing DPI sets p4 to NaN. NaN signals are skipped by fits and graphs."""
+        if sig == 'crsig':
+            self.pupil = np.full(2, np.nan)
+        elif sig == 'dpisig':
+            self.p4 = np.full(2, np.nan)
+        else:
+            raise ValueError(f"sig must be 'crsig' or 'dpisig', not {sig!r}")
+
+    @property
+    def is_empty(self) -> bool:
+        """True if neither signal is usable (both removed or bad)."""
+        return bool(np.any(np.isnan(self.crsig)) and np.any(np.isnan(self.dpisig)))
+
+
+def remove_empty_measurements(meas:dict) -> dict:
+    """Remove empty CalibrationMeasurements (see is_empty) from each list in meas, in place. Returns meas."""
+    for key in meas:
+        meas[key][:] = [m for m in meas[key] if not m.is_empty]
+    return meas
+
 
 EYES = ('left', 'right')
 
@@ -412,19 +434,38 @@ class Calibrator(Thread):
                 else:
                     binf.checked = True # weird initialization values here
 
-    def dofit(self):
-        # For each tracked eye, fit both the CR signal (cr-pupil) and the DPI signal (cr-p4). On success,
-        # self._cal[eye]/self._have_cal[eye] (CR) and self._dpi_cal[eye]/self._have_dpi_cal[eye] (DPI) are set.
-        # A failure of one fit does not affect the others.
+    def dofit(self, signals=('crsig', 'dpisig')):
+        # For each tracked eye, fit the given signals: the CR signal (cr-pupil, 'crsig') and/or the DPI signal
+        # (cr-p4, 'dpisig'). On success, self._cal[eye]/self._have_cal[eye] (CR) and/or
+        # self._dpi_cal[eye]/self._have_dpi_cal[eye] (DPI) are set. A failure of one fit does not affect the others.
         for eye in self.globalstate.tracked_eyes():
-            cal = self._fit_signal(self._meas[eye], 'crsig', eye)
-            if cal is not None:
-                self._cal[eye] = cal
-                self._have_cal[eye] = True
-            cal = self._fit_signal(self._meas[eye], 'dpisig', eye)
-            if cal is not None:
-                self._dpi_cal[eye] = cal
-                self._have_dpi_cal[eye] = True
+            if 'crsig' in signals:
+                cal = self._fit_signal(self._meas[eye], 'crsig', eye)
+                if cal is not None:
+                    self._cal[eye] = cal
+                    self._have_cal[eye] = True
+            if 'dpisig' in signals:
+                cal = self._fit_signal(self._meas[eye], 'dpisig', eye)
+                if cal is not None:
+                    self._dpi_cal[eye] = cal
+                    self._have_dpi_cal[eye] = True
+
+    def clear_signal(self, sig:str):
+        """Clear one signal ('crsig' or 'dpisig') for both eyes: remove it from every measurement (dropping
+        measurements left with neither signal) and reset its fit. The other signal's data and fit, the ring
+        buffer and button state are kept, so new button presses still add measurements."""
+        for eye in EYES:
+            for pts in self._meas[eye].values():
+                for m in pts:
+                    m.discard(sig)
+            remove_empty_measurements(self._meas[eye])
+            if sig == 'crsig':
+                self._cal[eye] = CalibrationParameters(0,0,1,1,0)
+                self._have_cal[eye] = False
+            else:
+                self._dpi_cal[eye] = CalibrationParameters(0,0,1,1,0)
+                self._have_dpi_cal[eye] = False
+        logger.info(f"Cleared {sig} measurements and fits")
 
     def _fit_signal(self, meas: defaultdict, sig: str, eye: str = ''):
         # The items in the measurements dict are lists. Each list element

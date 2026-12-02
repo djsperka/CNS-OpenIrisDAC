@@ -2,7 +2,7 @@ from diothread import DIOThread
 from threading import Thread, Event
 from open_iris_client import Point
 from calibrator_comm import CalibratorComm
-from calibrator_analyzer import Calibrator
+from calibrator_analyzer import Calibrator, remove_empty_measurements
 from data_pipeline import DataPipeline
 from eye_tracker_settings import EyeTrackerSettings
 from generator import OpenIrisClientGenerator, FakeEyeDataGenerator
@@ -41,6 +41,9 @@ DPI_COLOR = 'MediumSeaGreen'
 RIGHT_CR_COLOR = 'firebrick1'       # right eye colors, so the eyes can be told apart on the main graph
 RIGHT_DPI_COLOR = 'DarkOrange'
 RIGHT_PUPIL_COLOR = 'MediumOrchid'
+
+# Calibration tab signal columns: key suffix -> (CalibrationMeasurement attribute, label)
+CAL_SIGNALS = {'cr': ('crsig', 'CR'), 'dpi': ('dpisig', 'DPI')}
 PUPIL_COLOR = 'goldenrod1'
 
 
@@ -486,10 +489,28 @@ class GUI:
         ]
         return sg.Tab('Settings', settings_layout)
 
+    def _cal_column(self, s:str) -> sg.Column:
+        """One Calibration tab column for signal s ('cr' or 'dpi', see CAL_SIGNALS): header, raw and fit graphs, and
+        that signal's buttons. Sets self.raw_graph/self.cal_graph (CR) or self.raw_dpi_graph/self.cal_dpi_graph (DPI).
+        """
+        sig, label = CAL_SIGNALS[s]
+        raw_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key=f'cal-raw-{s}')
+        cal_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key=f'cal-fit-{s}')
+        if s == 'cr':
+            self.raw_graph, self.cal_graph = raw_graph, cal_graph
+        else:
+            self.raw_dpi_graph, self.cal_dpi_graph = raw_graph, cal_graph
+        buttons = [sg.Button('Try to fit', key=f'do-cal-fit-{s}', enable_events=True),
+                   sg.Button('Edit points', key=f'cal-edit-points-{s}', enable_events=True),
+                   sg.Button('Accept fit', key=f'cal-accept-{s}', enable_events=True),
+                   sg.Button('Clear', key=f'cal-clear-{s}', enable_events=True)]
+        return sg.Column([[sg.Text(label, font=self.HEADER_FONT)], [raw_graph], [cal_graph], buttons], element_justification='center')
+
     def make_calibration_tab(self) -> sg.Tab:
-        """Make the tab with the calibration plots (raw and fit, for CR and DPI) and fit controls.
+        """Make the tab with the calibration plots (raw and fit) and buttons, in one column each for CR and DPI.
         The plots show one eye's measurements and fits (self.cal_view_eye). When both eyes are tracked, radio
-        buttons choose which eye is shown; the fit and accept buttons always act on every tracked eye.
+        buttons choose which eye is shown. Each column's buttons act only on that column's signal: Try to fit,
+        Accept fit and Clear act on every tracked eye, Edit points on the eye shown.
         """
         tracked = self.state.tracked_eyes()
         self.cal_view_eye = tracked[0]
@@ -498,22 +519,7 @@ class GUI:
                                                           enable_events=True) for eye in tracked]
         else:
             eye_row = [sg.Text(f'Eye: {self.cal_view_eye.capitalize()}')]
-
-        self.raw_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key='cal-raw-cr')
-        self.cal_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key='cal-fit-cr')
-        cr_column = sg.Column([[sg.Text('CR', font=self.HEADER_FONT)],[self.raw_graph],[self.cal_graph]], element_justification='center')
-
-        self.raw_dpi_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key='cal-raw-dpi')
-        self.cal_dpi_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key='cal-fit-dpi')
-        dpi_column = sg.Column([[sg.Text('DPI', font=self.HEADER_FONT)],[self.raw_dpi_graph],[self.cal_dpi_graph]], element_justification='center')
-
-        # second column for other stuff.
-        other_column = sg.Column([eye_row,
-                                  [sg.Button('Try to fit', key='do-cal-fit', enable_events=True)],
-                                  [sg.Button('Edit points', key='cal-edit-points', enable_events=True)],
-                                  [sg.Button('Accept fit', key='cal-accept', enable_events=True)],
-                                  [sg.Button('Clear', key='cal-clear', enable_events=True)]])
-        return sg.Tab('Calibration', [[cr_column,dpi_column,other_column]])
+        return sg.Tab('Calibration', [eye_row, [self._cal_column('cr'), self._cal_column('dpi')]])
 
     def make_window(self):
 
@@ -674,39 +680,44 @@ class GUI:
                     self.cal_view_eye = event.removeprefix('cal-eye-')
                     self.update_calibration_graphs()
 
-                if event == 'cal-edit-points':
-                    b, m = self.edit_points(self.calibrator.get_measurements(self.cal_view_eye))
-                    if b:
-                        self.calibrator.set_measurements(self.cal_view_eye, m)
+                # each signal column (CR, DPI) has its own buttons, acting on that signal only
+                for s, (sig, label) in CAL_SIGNALS.items():
+                    if event == f'do-cal-fit-{s}':
+                        self.calibrator.dofit((sig,))
 
-                if event == 'do-cal-fit':
-                    self.calibrator.dofit()
-
-                if event == 'cal-clear':
-                    self.calibrator.clear_cal()
-                    self.update_calibration_graphs()
-
-                if event == 'cal-accept':
-                    # accept each valid fit into its own calibration, for each tracked eye: CR -> <eye>_cal, DPI -> <eye>_dpi
-                    accepted = False
-                    fits = []
-                    for eye in self.state.tracked_eyes():
-                        fits += [(f'{eye} CR', self.calibrator.get_cal(eye), getattr(self.state, f'{eye}_cal')),
-                                 (f'{eye} DPI', self.calibrator.get_dpi_cal(eye), getattr(self.state, f'{eye}_dpi'))]
-                    for name, (b, cal), target in fits:
+                    elif event == f'cal-edit-points-{s}':
+                        eye = self.cal_view_eye
+                        b, m = self.edit_points(self.calibrator.get_measurements(eye), sig, f'Edit {eye} {label} points')
                         if b:
-                            with cal_lock:
-                                target.x_bias = cal.x_bias
-                                target.y_bias = cal.y_bias
-                                target.x_gain = cal.x_gain
-                                target.y_gain = cal.y_gain
-                                target.rotation = cal.rotation
-                            logger.info(f"Accepted {name} fit: {cal}")
-                            accepted = True
-                    if accepted:
-                        self.update_sliders()   # updates calibration values in gui. Output
-                    else:
-                        logger.error(f"Calibrator does not have a valid calibration.")
+                            self.calibrator.set_measurements(eye, m)
+
+                    elif event == f'cal-clear-{s}':
+                        self.calibrator.clear_signal(sig)
+                        self.update_calibration_graphs()
+
+                    elif event == f'cal-accept-{s}':
+                        # accept each tracked eye's valid fit for this signal: CR -> <eye>_cal, DPI -> <eye>_dpi
+                        accepted = False
+                        for eye in self.state.tracked_eyes():
+                            if sig == 'crsig':
+                                b, cal = self.calibrator.get_cal(eye)
+                                target = getattr(self.state, f'{eye}_cal')
+                            else:
+                                b, cal = self.calibrator.get_dpi_cal(eye)
+                                target = getattr(self.state, f'{eye}_dpi')
+                            if b:
+                                with cal_lock:
+                                    target.x_bias = cal.x_bias
+                                    target.y_bias = cal.y_bias
+                                    target.x_gain = cal.x_gain
+                                    target.y_gain = cal.y_gain
+                                    target.rotation = cal.rotation
+                                logger.info(f"Accepted {eye} {label} fit: {cal}")
+                                accepted = True
+                        if accepted:
+                            self.update_sliders()   # updates calibration values in gui. Output
+                        else:
+                            logger.error(f"Calibrator does not have a valid {label} calibration.")
 
                 # update calibration graphs
                 if event == 'calibration-graphs':
@@ -774,7 +785,11 @@ class GUI:
         logger.info("Config changes discarded.")
         return False
 
-    def edit_points(self, measurements):
+    def edit_points(self, measurements, sig:str='crsig', title:str='Edit points'):
+        """Dialog for deleting measurements of one signal ('crsig' or 'dpisig'). Works on a copy; returns (ok, measurements).
+        Deleting a point removes only that signal from the measurement (see CalibrationMeasurement.discard); a measurement
+        with neither signal left is dropped.
+        """
 
         # work with a copy
         tmpmeas = copy.deepcopy(measurements)
@@ -800,7 +815,10 @@ class GUI:
             dsqmin=999999999
             for i, (key,pts) in enumerate(meas.items()):
                 for j,p in enumerate(pts):
-                    dsq = (xms-p.crsig[0])**2+(yms-p.crsig[1])**2
+                    v = getattr(p, sig)
+                    if np.any(np.isnan(v)):
+                        continue
+                    dsq = (xms-v[0])**2+(yms-v[1])**2
                     if dsq < dsqmin:
                         keyclose=key
                         iclose=i
@@ -808,15 +826,14 @@ class GUI:
                         dsqmin=dsq
             return keyclose, (iclose, jclose)
 
-        # delete points in del_list. 
-        # del list has tuples. Each tuple has a key and an int. The key finds the
-        # array in meas, the int is the index to pop.
+        # delete points in del_list.
+        # del list has tuples (key, (i, j)). The key finds the list in meas, j is the index in that list.
+        # Only this signal is removed from each selected measurement; then measurements with no signal left are dropped.
         def delete_points(meas, del_list):
-            # sort in reverse, then delete in place
-            rev = sorted(del_list, reverse=True)
-            for (key,j) in rev:
-                meas[key].pop(j[1])
-            return meas
+            for (key,ij) in del_list:
+                if key in meas:
+                    meas[key][ij[1]].discard(sig)
+            return remove_empty_measurements(meas)
 
         def count_meas(meas):
             n=0
@@ -825,8 +842,8 @@ class GUI:
             return n
 
         layout = [[graph],buttons]
-        window = sg.Window("Edit points", layout, finalize=True, margins=(0,0), icon=ICON_PATH)
-        self.update_raw_graph(graph, tmpmeas )
+        window = sg.Window(title, layout, finalize=True, margins=(0,0), icon=ICON_PATH)
+        self.update_raw_graph(graph, tmpmeas, sig=sig)
         bDirty = True
         selected_list=[]
         bOK = False
@@ -841,8 +858,9 @@ class GUI:
                 # find closest point and highlight it
                 k,ij = closest_point(xmouse, ymouse, tmpmeas )
                 #logger.info(f"clicked at {xmouse}, {ymouse}, selected {k},{ij}")
-                selected_list.append((k,ij))
-                bDirty = True
+                if ij[1] >= 0:      # -1 when there are no usable points for this signal
+                    selected_list.append((k,ij))
+                    bDirty = True
             elif event == "clear-selected":
                 selected_list.clear()
                 bDirty = True
@@ -858,7 +876,7 @@ class GUI:
                 break
             if event == sg.TIMEOUT_EVENT:
                 if bDirty:
-                    self.update_raw_graph(graph, tmpmeas , selected_list)
+                    self.update_raw_graph(graph, tmpmeas , selected_list, sig=sig)
                     bDirty = False
 
                 # enable/disable
