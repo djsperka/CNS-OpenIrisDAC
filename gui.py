@@ -318,126 +318,38 @@ class GUI:
             # self.calibration_frames_out_text.update(self.state.calibration_frames_out)
             # self.calibration_frames_diff_text.update(self.state.calibration_frames_in - self.state.calibration_frames_out)
 
-    def make_window(self):
+    # Layout constants shared by the tab-building methods.
+    FIELD_SIZE = (10,1)
+    HEADER_FONT = ('Helvetica', 14, 'bold')
+    BIAS_MIN = -100
+    BIAS_MAX = 100
+    BIAS_RES = .2
+    GAIN_MIN = 0
+    GAIN_MAX = 10
+    GAIN_RES = .1
 
-        menu_def = [['File', ['Save Config', 'Load Config', 'Exit']]]
+    def make_cal_fields(self, cal:CalibrationParameters, key_prefix:str, color:str) -> list[GUIField]:
+        """Make the bias/gain/rotation GUIFields bound to cal. Keys are '<key_prefix>_x_bias', etc.
+        Returns [x_bias, y_bias, x_gain, y_gain, rotation].
+        """
+        bias_kw = dict(increment=.5, multiplicative=False, color=color, slider_enabled=True,
+                       slider_minimum=self.BIAS_MIN, slider_maximum=self.BIAS_MAX, slider_resolution=self.BIAS_RES)
+        gain_kw = dict(increment=0.05, multiplicative=True, flip_enabled=True, color=color, slider_enabled=True,
+                       slider_minimum=self.GAIN_MIN, slider_maximum=self.GAIN_MAX, slider_resolution=self.GAIN_RES)
+        return [
+            GUIField('X Bias', f'{key_prefix}_x_bias', self.FIELD_SIZE, cal, 'x_bias', gain_factor=self.bias_factor, **bias_kw),
+            GUIField('Y Bias', f'{key_prefix}_y_bias', self.FIELD_SIZE, cal, 'y_bias', gain_factor=self.bias_factor, **bias_kw),
+            GUIField('X Gain', f'{key_prefix}_x_gain', self.FIELD_SIZE, cal, 'x_gain', gain_factor=self.gain_factor, **gain_kw),
+            GUIField('Y Gain', f'{key_prefix}_y_gain', self.FIELD_SIZE, cal, 'y_gain', gain_factor=self.gain_factor, **gain_kw),
+            GUIField('Rotation', f'{key_prefix}_rotation', self.FIELD_SIZE, cal, 'rotation', gain_factor=1,
+                     increment=1, multiplicative=False, color=color,
+                     slider_enabled=True, slider_minimum=-180, slider_maximum=180, slider_resolution=1),
+        ]
 
-        def make_column(title, key, size, resolution, default_value, minimum, maximum, append=[]):
-            return sg.Column([
-                [sg.Text(title)], 
-                [sg.Slider((minimum,maximum), default_value=default_value, s=size, resolution=resolution, k=key, enable_events=True)],
-                append
-                ])
-        
-        field_size = (10,1)
-
-        # set theme toSystemDefault
-        sg.theme('SystemDefault')
-
-        # DJS - changing gain, bias factor to 1
-        self.bias_factor = 1
-        self.gain_factor = 1
-        b_min = -100
-        b_max = 100
-        b_res = .2
-        g_min = 0
-        g_max = 10
-        g_res = .1
-
-
-
-        # move pupil tab first
-        self.pupil_bias_factor = 1
-        self.pupil_gain_factor = 1e-5
-        # self.plb = GUIField(
-        #     'LPupil Bias', 'left_pupil_bias', field_size, 
-        #     self.state.pupil_cal, 'x_bias', gain_factor=self.pupil_bias_factor, 
-        #     increment=1, multiplicative=False, color=PUPIL_COLOR
-        #     )
-        # self.prb = GUIField(
-        #     'Right Pupil Bias', 'right_pupil_bias', field_size, 
-        #     self.state.pupil_cal, 'y_bias', gain_factor=self.pupil_bias_factor,
-        #     increment=1, multiplicative=False
-        #     )
-        self.plg = GUIField(
-            'LPupil Gain', 'left_pupil_gain', field_size, 
-            self.state.pupil_cal, 'x_gain', gain_factor=self.pupil_gain_factor, 
-            increment=0.05, multiplicative=True, flip_enabled=False,
-            slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res, color=PUPIL_COLOR
-            )
-        # self.prg = GUIField(
-        #     'Right Pupil Gain', 'right_pupil_gain', field_size, 
-        #     self.state.pupil_cal, 'y_gain', gain_factor=self.pupil_gain_factor,
-        #     increment=0.05, multiplicative=True, flip_enabled=True,
-        #     slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res
-        #     )
-
-        # CR (P1-P0) calibration fields, bound to left_cal
-        self.lbx = GUIField(
-            'X Bias', 'left_x_bias', field_size,
-            self.state.left_cal, 'x_bias', gain_factor=self.bias_factor,
-            increment=.5, multiplicative=False, color=CR_COLOR,
-            slider_enabled=True, slider_minimum=b_min, slider_maximum=b_max, slider_resolution=b_res
-            )
-        self.lby = GUIField(
-            'Y Bias', 'left_y_bias', field_size,
-            self.state.left_cal, 'y_bias', gain_factor=self.bias_factor,
-            increment=.5, multiplicative=False, color=CR_COLOR,
-            slider_enabled=True, slider_minimum=b_min, slider_maximum=b_max, slider_resolution=b_res
-            )
-        self.lgx = GUIField(
-            'X Gain', 'left_x_gain', field_size,
-            self.state.left_cal, 'x_gain', gain_factor=self.gain_factor,
-            increment=0.05, multiplicative=True, flip_enabled=True, color=CR_COLOR,
-            slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res
-            )
-        self.lgy = GUIField(
-            'Y Gain', 'left_y_gain', field_size,
-            self.state.left_cal, 'y_gain', gain_factor=self.gain_factor,
-            increment=0.05, multiplicative=True, flip_enabled=True, color=CR_COLOR,
-            slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res
-            )
-        self.lr = GUIField(
-            'Rotation', 'left_rotation', field_size,
-            self.state.left_cal, 'rotation', gain_factor=1,
-            increment=1, multiplicative=False, color=CR_COLOR,
-            slider_enabled=True, slider_minimum=-180, slider_maximum=180, slider_resolution=1
-            )
-        self.cr_fields = [self.lbx, self.lby, self.lgx, self.lgy, self.lr]
-         
-        # DPI (P1-P4) calibration fields, bound to left_dpi
-        self.dbx = GUIField(
-            'X Bias', 'left_dpi_x_bias', field_size,
-            self.state.left_dpi, 'x_bias', gain_factor=self.bias_factor,
-            increment=.5, multiplicative=False, color=DPI_COLOR,
-            slider_enabled=True, slider_minimum=b_min, slider_maximum=b_max, slider_resolution=b_res
-            )
-        self.dby = GUIField(
-            'Y Bias', 'left_dpi_y_bias', field_size,
-            self.state.left_dpi, 'y_bias', gain_factor=self.bias_factor,
-            increment=.5, multiplicative=False, color=DPI_COLOR,
-            slider_enabled=True, slider_minimum=b_min, slider_maximum=b_max, slider_resolution=b_res
-            )
-        self.dgx = GUIField(
-            'X Gain', 'left_dpi_x_gain', field_size,
-            self.state.left_dpi, 'x_gain', gain_factor=self.gain_factor,
-            increment=0.05, multiplicative=True, flip_enabled=True, color=DPI_COLOR,
-            slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res
-            )
-        self.dgy = GUIField(
-            'Y Gain', 'left_dpi_y_gain', field_size,
-            self.state.left_dpi, 'y_gain', gain_factor=self.gain_factor,
-            increment=0.05, multiplicative=True, flip_enabled=True, color=DPI_COLOR,
-            slider_enabled=True, slider_minimum=g_min, slider_maximum=g_max, slider_resolution=g_res
-            )
-        self.dr = GUIField(
-            'Rotation', 'left_dpi_rotation', field_size,
-            self.state.left_dpi, 'rotation', gain_factor=1,
-            increment=1, multiplicative=False, color=DPI_COLOR,
-            slider_enabled=True, slider_minimum=-180, slider_maximum=180, slider_resolution=1
-            )
-        self.dpi_fields = [self.dbx, self.dby, self.dgx, self.dgy, self.dr]
-
+    def make_main_graph_column(self) -> sg.Column:
+        """Make the column with the main (calibrated, degrees) graph, display checkboxes, mouse mode and recording controls.
+        These widgets exist only once in the window, so this is only used on the left eye tab.
+        """
         # which signals are drawn on the main graph. Both are always output.
         display_layout = [
             sg.Text('Display: '),
@@ -448,11 +360,19 @@ class GUI:
         # max degrees in x and y. Degrees are used for coordinates/plotting in the main graph. The canvas size is in pixels.
         graph_x_max = MAX_VOLTS / self.state.calibration_vpdx
         graph_y_max = MAX_VOLTS / self.state.calibration_vpdy
-        
+
         self.graph = sg.Graph(canvas_size=MAIN_GRAPH_CANVAS_SIZE, graph_bottom_left=(-graph_x_max, -graph_y_max), graph_top_right=(graph_x_max, graph_y_max), background_color='white', key='graph')
         self.cbmouse = sg.Checkbox("Mouse Mode", key='check-mouse-mode', enable_events=True, default=self.state.is_mouse_mode)
 
-        graph_col = sg.Column([
+        # this transform is used for converting raw mouse coordinates, which are in canvas pixel coordinates, into
+        # volts for output. This means we do not use graph_x_max,graph_y_max for the gain, but rather MAX_VOLTS.
+        x_bias = -MAIN_GRAPH_CANVAS_SIZE[0]/2
+        y_bias = -MAIN_GRAPH_CANVAS_SIZE[1]/2
+        x_gain =  (2 * MAX_VOLTS)/MAIN_GRAPH_CANVAS_SIZE[0]
+        y_gain = -(2 * MAX_VOLTS)/MAIN_GRAPH_CANVAS_SIZE[1]
+        self.mouse_to_volts = CalibrationParameters(x_bias=x_bias, y_bias=y_bias, x_gain=x_gain, y_gain=y_gain, rotation=0)
+
+        return sg.Column([
             [sg.Text('', key='error', size=(20,1), text_color='red')],
             [self.graph],
             display_layout,
@@ -464,42 +384,58 @@ class GUI:
                 ])]
             ])
 
-        # this transform is used for converting raw mouse coordinates, which are in canvas pixel coordinates, into 
-        # volts for output. This means we do not use graph_x_max,graph_y_max for the gain, but rather MAX_VOLTS.
-        x_bias = -MAIN_GRAPH_CANVAS_SIZE[0]/2
-        y_bias = -MAIN_GRAPH_CANVAS_SIZE[1]/2
-        x_gain =  (2 * MAX_VOLTS)/MAIN_GRAPH_CANVAS_SIZE[0]
-        y_gain = -(2 * MAX_VOLTS)/MAIN_GRAPH_CANVAS_SIZE[1]
-        self.mouse_to_volts = CalibrationParameters(x_bias=x_bias, y_bias=y_bias, x_gain=x_gain, y_gain=y_gain, rotation=0)
+    def make_eye_tab(self, eye:str) -> sg.Tab:
+        """Make the calibration-tuning tab for one eye. eye is 'left' or 'right'.
+        CR fields are bound to state.<eye>_cal, DPI fields to state.<eye>_dpi. Element keys are prefixed with the eye
+        ('left_x_bias', 'right_dpi_x_bias', 'left_zero', ...).
+        The PUPIL gain and the main graph column are not per-eye, so they only appear on the left eye tab.
+        """
+        assert eye in ('left', 'right'), f"eye must be 'left' or 'right', not {eye!r}"
+        is_left = eye == 'left'
 
-        header_font = ('Helvetica', 14, 'bold')
-        dd_col = sg.Column(
-            [[sg.Frame('CR',
-                [[f.get_layout()] for f in self.cr_fields] +
-                [[sg.Button(' Zero ', key='left_zero', enable_events=True, button_color='DeepSkyBlue')]], font=header_font)]] +
-            [[sg.Frame('PUPIL', 
-#djs - no bias for pupil                [[self.plb.get_layout()]] +
-                [[self.plg.get_layout()]], font=header_font)]],
-            expand_y=True)
+        # CR (P1-P0) calibration fields, bound to <eye>_cal
+        cr_fields = self.make_cal_fields(getattr(self.state, f'{eye}_cal'), eye, CR_COLOR)
+        # DPI (P1-P4) calibration fields, bound to <eye>_dpi
+        dpi_fields = self.make_cal_fields(getattr(self.state, f'{eye}_dpi'), f'{eye}_dpi', DPI_COLOR)
+        self.cr_fields_by_eye[eye] = cr_fields
+        self.dpi_fields_by_eye[eye] = dpi_fields
 
-        # dd_col = sg.Column(
-        #     [[sg.Text('CR', font=header_font)]] +
-        #     [[f.get_layout()] for f in self.cr_fields] +
-        #     [[sg.Button(' Zero ', key='left_zero', enable_events=True, button_color='DeepSkyBlue')]] +
-        #     [[sg.Text('PUPIL', font=header_font)]] +
-        #     [[self.plb.get_layout()]] +
-        #     [[self.plg.get_layout()]],
-        #     expand_y=True)
+        cr_col_layout = [[sg.Frame('CR',
+            [[f.get_layout()] for f in cr_fields] +
+            [[sg.Button(' Zero ', key=f'{eye}_zero', enable_events=True, button_color='DeepSkyBlue')]], font=self.HEADER_FONT)]]
 
+        if is_left:
+            # window_loop and update_sliders refer to the left eye fields by these names.
+            self.lbx, self.lby, self.lgx, self.lgy, self.lr = cr_fields
+            self.dbx, self.dby, self.dgx, self.dgy, self.dr = dpi_fields
+            self.cr_fields = cr_fields
+            self.dpi_fields = dpi_fields
+
+            # pupil gain is shared by both eyes (state.pupil_cal), so it only goes on the left tab.
+            self.plg = GUIField(
+                'LPupil Gain', 'left_pupil_gain', self.FIELD_SIZE,
+                self.state.pupil_cal, 'x_gain', gain_factor=self.pupil_gain_factor,
+                increment=0.05, multiplicative=True, flip_enabled=False,
+                slider_enabled=True, slider_minimum=self.GAIN_MIN, slider_maximum=self.GAIN_MAX, slider_resolution=self.GAIN_RES, color=PUPIL_COLOR
+                )
+            cr_col_layout += [[sg.Frame('PUPIL', [[self.plg.get_layout()]], font=self.HEADER_FONT)]]
+
+        cr_col = sg.Column(cr_col_layout, expand_y=True)
 
         dpi_col = sg.Column(
-            [[sg.Frame('DPI', 
-                [[f.get_layout()] for f in self.dpi_fields] +
-                [[sg.Button(' Zero ', key='left_dpi_zero', enable_events=True, button_color='MediumSeaGreen')]], font=header_font)]],
+            [[sg.Frame('DPI',
+                [[f.get_layout()] for f in dpi_fields] +
+                [[sg.Button(' Zero ', key=f'{eye}_dpi_zero', enable_events=True, button_color='MediumSeaGreen')]], font=self.HEADER_FONT)]],
             expand_y=True)
 
-        lt = sg.Tab('Left Eye', [[dd_col,dpi_col,graph_col]])
+        row = [cr_col, dpi_col]
+        if is_left:
+            row.append(self.make_main_graph_column())
 
+        return sg.Tab(f'{eye.capitalize()} Eye', [row])
+
+    def make_settings_tab(self) -> sg.Tab:
+        """Make the settings tab: data folder and analog output channel assignments."""
         self.output_list = list(self.state.output_dict.keys())
         self.output_list.insert(0, 'None')
         settings_layout = [
@@ -508,40 +444,58 @@ class GUI:
             [sg.Text('Channels: ')],
 
             # find each output list key in self.state.output_dict.keys()
-            [sg.Text('CR X: '), sg.Combo(self.output_list, default_value=self.state.left_x_channel if self.state.left_x_channel in self.output_list else 'None', 
+            [sg.Text('CR X: '), sg.Combo(self.output_list, default_value=self.state.left_x_channel if self.state.left_x_channel in self.output_list else 'None',
                                            key='left_x_channel', enable_events=True)],
-            [sg.Text('CR Y: '), sg.Combo(self.output_list, default_value=self.state.left_y_channel if self.state.left_y_channel in self.output_list else 'None', 
+            [sg.Text('CR Y: '), sg.Combo(self.output_list, default_value=self.state.left_y_channel if self.state.left_y_channel in self.output_list else 'None',
                                             key='left_y_channel', enable_events=True)],
-            [sg.Text('Pupil: '), sg.Combo(self.output_list, default_value=self.state.pupil_x_channel if self.state.pupil_x_channel in self.output_list else 'None', 
+            [sg.Text('Pupil: '), sg.Combo(self.output_list, default_value=self.state.pupil_x_channel if self.state.pupil_x_channel in self.output_list else 'None',
                                             key='pupil_x_channel', enable_events=True)],
             [sg.Text('DPI X: '), sg.Combo(self.output_list, default_value=self.state.left_dpi_x_channel if self.state.left_dpi_x_channel in self.output_list else 'None',
                                             key='left_dpi_x_channel', enable_events=True)],
             [sg.Text('DPI Y: '), sg.Combo(self.output_list, default_value=self.state.left_dpi_y_channel if self.state.left_dpi_y_channel in self.output_list else 'None',
                                             key='left_dpi_y_channel', enable_events=True)]
         ]
-        st = sg.Tab('Settings', settings_layout)
+        return sg.Tab('Settings', settings_layout)
 
-        # tab for calibration plots
-
-        header_font = ('Helvetica', 14, 'bold')
+    def make_calibration_tab(self) -> sg.Tab:
+        """Make the tab with the calibration plots (raw and fit, for CR and DPI) and fit controls."""
         self.raw_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key='cal-raw-cr')
         self.cal_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key='cal-fit-cr')
-        cr_column = sg.Column([[sg.Text('CR', font=header_font)],[self.raw_graph],[self.cal_graph]], element_justification='center')
+        cr_column = sg.Column([[sg.Text('CR', font=self.HEADER_FONT)],[self.raw_graph],[self.cal_graph]], element_justification='center')
 
         self.raw_dpi_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key='cal-raw-dpi')
         self.cal_dpi_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key='cal-fit-dpi')
-        dpi_column = sg.Column([[sg.Text('DPI', font=header_font)],[self.raw_dpi_graph],[self.cal_dpi_graph]], element_justification='center')
+        dpi_column = sg.Column([[sg.Text('DPI', font=self.HEADER_FONT)],[self.raw_dpi_graph],[self.cal_dpi_graph]], element_justification='center')
 
         # second column for other stuff.
         other_column = sg.Column([[sg.Button('Try to fit', key='do-cal-fit', enable_events=True)],
                                   [sg.Button('Edit points', key='cal-edit-points', enable_events=True)],
                                   [sg.Button('Accept fit', key='cal-accept', enable_events=True)],
                                   [sg.Button('Clear', key='cal-clear', enable_events=True)]])
-        calibration_layout = [[cr_column,dpi_column,other_column]]
-        ct = sg.Tab('Calibration', calibration_layout)
+        return sg.Tab('Calibration', [[cr_column,dpi_column,other_column]])
 
+    def make_window(self):
+
+        menu_def = [['File', ['Save Config', 'Load Config', 'Exit']]]
+
+        # set theme toSystemDefault
+        sg.theme('SystemDefault')
+
+        # DJS - changing gain, bias factor to 1
+        self.bias_factor = 1
+        self.gain_factor = 1
+        self.pupil_bias_factor = 1
+        self.pupil_gain_factor = 1e-5
+
+        # GUIFields for each eye tab, keyed by 'left'/'right'. Filled in by make_eye_tab.
+        self.cr_fields_by_eye = {}
+        self.dpi_fields_by_eye = {}
+
+        lt = self.make_eye_tab('left')
+        ct = self.make_calibration_tab()
+        st = self.make_settings_tab()
         tabs = sg.TabGroup([[lt,ct,st]], key='tabs', expand_y=True)
-        
+
         self.layout = [
             [sg.Menu(menu_def)],
             [tabs],
