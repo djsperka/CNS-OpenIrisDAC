@@ -90,11 +90,16 @@ class CalibrationMeasurement:
         return self.cr - self.p4
 
 
+EYES = ('left', 'right')
+
+# Raw positions for one eye in one frame. Bad values are NaN.
+EYE_DTYPE = np.dtype([('pupil', float, 2), ('cr', float, 2), ('p4', float, 2)])
+
 # One record per frame in the calibration ring buffer. 'frame' is the absolute frame counter,
-# 'button' is True only on the frame where a button press was accepted, 'fixpt' is the
-# fixation point position active on that frame.
-FRAME_DTYPE = np.dtype([('frame', np.int64), ('pupil', float, 2), ('cr', float, 2),
-                        ('p4', float, 2), ('button', bool), ('fixpt', float, 2)])
+# 'left'/'right' are each eye's raw positions (EYE_DTYPE), 'button' is True only on the frame
+# where a button press was accepted, 'fixpt' is the fixation point position active on that frame.
+FRAME_DTYPE = np.dtype([('frame', np.int64), ('left', EYE_DTYPE), ('right', EYE_DTYPE),
+                        ('button', bool), ('fixpt', float, 2)])
 
 
 
@@ -129,12 +134,8 @@ class Calibrator(Thread):
         self._rb = RingBuffer(self._rb_capacity, dtype=FRAME_DTYPE)
         logger.info(f"Created ring buffer with capacity {self._rb_capacity} frames.")
 
-        # good measurements saved here
-        self._meas = defaultdict(list)
-        self._cal = CalibrationParameters(0,0,1,1,0)
-        self._have_cal = False
-        self._dpi_cal = CalibrationParameters(0,0,1,1,0)
-        self._have_dpi_cal = False
+        # good measurements saved here, per eye
+        self._reset_measurements_and_fits()
 
         # these are for state management
         self._counter = 0
@@ -149,24 +150,26 @@ class Calibrator(Thread):
     def stop(self):
         self._stopnow = True
 
-    def get_cal(self):
-        return self._have_cal, self._cal
+    def _reset_measurements_and_fits(self):
+        """Clear the measurements and the CR/DPI fits for both eyes."""
+        self._meas = {eye: defaultdict(list) for eye in EYES}
+        self._cal = {eye: CalibrationParameters(0,0,1,1,0) for eye in EYES}
+        self._have_cal = {eye: False for eye in EYES}
+        self._dpi_cal = {eye: CalibrationParameters(0,0,1,1,0) for eye in EYES}
+        self._have_dpi_cal = {eye: False for eye in EYES}
+
+    def get_cal(self, eye:str='left'):
+        """Returns (have_fit, CalibrationParameters) for the CR (cr-pupil) fit of eye."""
+        return self._have_cal[eye], self._cal[eye]
 
     def clear_cal(self):
-
-        # clear calibration and data
-        self._have_cal = False
 
         # empty the ring buffer
         self._rb = RingBuffer(self._rb_capacity, dtype=FRAME_DTYPE)
         logger.info(f"Cleared ring buffer with capacity {self._rb_capacity} frames.")
 
-        # reset measurements
-        self._meas = defaultdict(list)
-        self._cal = CalibrationParameters(0,0,1,1,0)
-        self._have_cal = False
-        self._dpi_cal = CalibrationParameters(0,0,1,1,0)
-        self._have_dpi_cal = False
+        # reset measurements and fits (both eyes)
+        self._reset_measurements_and_fits()
 
         # reset state
         self._counter = 0
@@ -217,7 +220,8 @@ class Calibrator(Thread):
                     except Empty:
                         continue
 
-    def load_measurements(self, pathToUse):
+    def load_measurements(self, pathToUse, eye:str='left'):
+        """Load measurements for eye from a file written by save_measurements()."""
         meas = defaultdict(list)
         counter = 0
         try:
@@ -235,8 +239,8 @@ class Calibrator(Thread):
         except Exception as e:
             print(e)
             print('Error loading calibration measurements file.')
-        logger.info(f"Loaded {counter} lines from {pathToUse}")
-        self._meas = meas
+        logger.info(f"Loaded {counter} lines from {pathToUse} for {eye} eye")
+        self._meas[eye] = meas
         return counter
 
     def save_measurements(self, pathToUse, meas):
@@ -245,42 +249,44 @@ class Calibrator(Thread):
                 for p in pts:
                     f.write(f"{key[0]:f},{key[1]:f},{p.pupil[0]:f},{p.pupil[1]:f},{p.cr[0]:f},{p.cr[1]:f},{p.p4[0]:f},{p.p4[1]:f}\n")
 
+    def get_measurements(self, eye:str) -> defaultdict:
+        """Measurements for eye: {(fixpt_x, fixpt_y): [CalibrationMeasurement, ...]}."""
+        return self._meas[eye]
+
+    def set_measurements(self, eye:str, m:defaultdict):
+        self._meas[eye] = m
+
     @property
     def measurements(self):
-        return self._meas
+        """Left eye measurements (kept for single-eye callers). Use get_measurements(eye) for either eye."""
+        return self._meas['left']
 
     @measurements.setter
     def measurements(self, m:defaultdict):
-        self._meas = m
+        self._meas['left'] = m
 
     @property
     def counter(self):
         return self._counter
 
-    def step(self, ed: EyesData):
-        data_ok = True
-
+    @staticmethod
+    def _eye_values(eye_data):
+        """(pupil, cr, p4) tuples for one eye's EyeData, with NaN for bad values."""
         # I'm not sure what constitutes bad pupil data.
         # assume that x should be in [0,720] and y in [0,450]
         # CR data is bad if x or y is set to -100.
         # P4 data is bad if the x value is the max (720) plus 100 (=820), or the y value is -100.
-        if ed.left.pupil.x < 0 or ed.left.pupil.x > 720 or ed.left.pupil.y < 0 or ed.left.pupil.y > 450:
-            pupil = (np.nan, np.nan)
-            data_ok = False
-        else:
-            pupil = (ed.left.pupil.x, ed.left.pupil.y)
+        nan2 = (np.nan, np.nan)
+        pupil, cr, p4 = eye_data.pupil, eye_data.cr, eye_data.p4
+        pupil = nan2 if pupil.x < 0 or pupil.x > 720 or pupil.y < 0 or pupil.y > 450 else (pupil.x, pupil.y)
+        cr = nan2 if cr.x == -100 or cr.y == -100 else (cr.x, cr.y)
+        p4 = nan2 if p4.x == 820 or p4.y == -100 else (p4.x, p4.y)
+        return (pupil, cr, p4)
 
-        if ed.left.cr.x == -100 or ed.left.cr.y == -100:
-            cr = (np.nan, np.nan)
-            data_ok = False
-        else:
-            cr = (ed.left.cr.x, ed.left.cr.y)
-
-        if ed.left.p4.x == 820 or ed.left.p4.y == -100:
-            p4 = (np.nan, np.nan)
-            data_ok = False
-        else:
-            p4 = (ed.left.p4.x, ed.left.p4.y)
+    def step(self, ed: EyesData):
+        # raw values for both eyes are always stored; measurements are only made for tracked eyes.
+        left = self._eye_values(ed.left)
+        right = self._eye_values(ed.right)
 
         fixpt = (ed.extra.doubles[7], ed.extra.doubles[8])
         button_accepted = False
@@ -338,7 +344,7 @@ class Calibrator(Thread):
             if not button_is_pressed:
                 self._button_up = True
 
-        self._rb.append((self._counter, pupil, cr, p4, button_accepted, fixpt))
+        self._rb.append((self._counter, left, right, button_accepted, fixpt))
         self._counter += 1
         self._button_ana()
         return self._counter
@@ -363,7 +369,7 @@ class Calibrator(Thread):
         return w
 
     def get_crsig(self, w):
-        """Get CR signal (cr-pupil) for a window from _get_window().
+        """Get CR signal (cr-pupil) for one eye's part of a window from _get_window(), e.g. w['left'].
 
         Returns:
             ndarray: row 0/1 is x/y value. shape=(2,M)
@@ -394,28 +400,33 @@ class Calibrator(Thread):
                 if binf.vx < 900 and binf.vy < 900:
                     if binf.ind+self._nafter < self._counter:
                         w = self._get_window(binf.ind-self._nbefore, binf.ind+self._nafter)
-                        if w is not None and self._check_velocity(self.get_crsig(w), self._vmax):
-                            m = CalibrationMeasurement(np.array([binf.vx, binf.vy]),
-                                                       w['pupil'].mean(axis=0), w['cr'].mean(axis=0), w['p4'].mean(axis=0))
-                            self._meas[(binf.vx,binf.vy)].append(m)
+                        if w is not None:
+                            # each tracked eye gets its own measurement if that eye was steady
+                            for eye in self.globalstate.tracked_eyes():
+                                we = w[eye]
+                                if self._check_velocity(self.get_crsig(we), self._vmax):
+                                    m = CalibrationMeasurement(np.array([binf.vx, binf.vy]),
+                                                               we['pupil'].mean(axis=0), we['cr'].mean(axis=0), we['p4'].mean(axis=0))
+                                    self._meas[eye][(binf.vx,binf.vy)].append(m)
                         binf.checked = True
                 else:
                     binf.checked = True # weird initialization values here
 
     def dofit(self):
-        # Fit both the CR signal (cr-pupil) and the DPI signal (cr-p4). On success,
-        # self._cal/self._have_cal (CR) and self._dpi_cal/self._have_dpi_cal (DPI) are set.
-        # A failure of one fit does not affect the other.
-        cal = self._fit_signal('crsig')
-        if cal is not None:
-            self._cal = cal
-            self._have_cal = True
-        cal = self._fit_signal('dpisig')
-        if cal is not None:
-            self._dpi_cal = cal
-            self._have_dpi_cal = True
+        # For each tracked eye, fit both the CR signal (cr-pupil) and the DPI signal (cr-p4). On success,
+        # self._cal[eye]/self._have_cal[eye] (CR) and self._dpi_cal[eye]/self._have_dpi_cal[eye] (DPI) are set.
+        # A failure of one fit does not affect the others.
+        for eye in self.globalstate.tracked_eyes():
+            cal = self._fit_signal(self._meas[eye], 'crsig', eye)
+            if cal is not None:
+                self._cal[eye] = cal
+                self._have_cal[eye] = True
+            cal = self._fit_signal(self._meas[eye], 'dpisig', eye)
+            if cal is not None:
+                self._dpi_cal[eye] = cal
+                self._have_dpi_cal[eye] = True
 
-    def _fit_signal(self, sig: str):
+    def _fit_signal(self, meas: defaultdict, sig: str, eye: str = ''):
         # The items in the measurements dict are lists. Each list element
         # is a CalibrationMeasurement - getattr(p, sig) is the (x,y) of that signal ('crsig' or 'dpisig').
         # The stim position is in the key, which is a tuple (stimx_degrees, stimy_degrees)
@@ -425,21 +436,22 @@ class Calibrator(Thread):
         target_xy_list=[]
         measured_xy_list = []
         bias = (0,0)
-        for i, (key,pts) in enumerate(self._meas.items()):
+        label = f"{eye} {sig}".strip()     # for log messages
+        for i, (key,pts) in enumerate(meas.items()):
             vals = [getattr(p, sig) for p in pts]
             vals = [v for v in vals if not np.any(np.isnan(v))]
             if key == (0,0):
                 # get the mean of these - this is the bias
                 if vals:
                     bias = np.stack(vals).mean(axis=0)
-                    logger.info(f"{sig}: used {len(vals)} to get bias: {bias}")
+                    logger.info(f"{label}: used {len(vals)} to get bias: {bias}")
             else:
                 for v in vals:
                     target_xy_list.append(key)
                     measured_xy_list.append(v)
 
         if not target_xy_list:
-            logger.warning(f"{sig}: no usable measurements, cannot fit.")
+            logger.warning(f"{label}: no usable measurements, cannot fit.")
             return None
 
         # Multiply the target xy by the volts per degree in x and y. Then pass the target _volts_ as a 1D array
@@ -447,7 +459,7 @@ class Calibrator(Thread):
         # pass measured values the same, but don't ravel(). That is, row 0 is x, row 1 is y. This gets passed to the
         # func without any modification.
 
-        logger.info(f"{sig}: fit will use {len(target_xy_list)} measurements")
+        logger.info(f"{label}: fit will use {len(target_xy_list)} measurements")
         target_xy_for_fit = (np.stack(target_xy_list)*(self.globalstate.calibration_vpdx,self.globalstate.calibration_vpdy)).T.ravel()
         measured_xy_for_fit = np.stack(measured_xy_list).T
 
@@ -466,15 +478,16 @@ class Calibrator(Thread):
         try:
             popt, pcov = curve_fit(wrapper.func, measured_xy_for_fit, target_xy_for_fit, p0, bounds=(low_limits, hi_limits))
         except Exception as e:
-            logger.error(f"{sig}: fit failed: {e}")
+            logger.error(f"{label}: fit failed: {e}")
             return None
 
         cal = CalibrationParameters(-bias[0], -bias[1], popt[0], popt[1], popt[2])
-        logger.info(f"{sig}: fit result {cal}")
+        logger.info(f"{label}: fit result {cal}")
         return cal
 
-    def get_dpi_cal(self):
-        return self._have_dpi_cal, self._dpi_cal
+    def get_dpi_cal(self, eye:str='left'):
+        """Returns (have_fit, CalibrationParameters) for the DPI (cr-p4) fit of eye."""
+        return self._have_dpi_cal[eye], self._dpi_cal[eye]
 
 def event_printer(event):
     """Helper function for exploring events.

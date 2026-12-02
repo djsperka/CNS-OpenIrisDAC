@@ -12,7 +12,8 @@ class DataPipeline:
         self.state = state
         self.generator = generator
         self.populate_extra = populate_extra
-        self.last_left_frame = 0
+        self.last_frame = 0             # last frame number seen for frame_eye
+        self.frame_eye = None           # eye whose frame numbers are used to count missed frames
 
     def run(self, debug=False):
 
@@ -21,9 +22,17 @@ class DataPipeline:
             if not self.state.frames_start_time:
                 self.state.frames_start_time = time.monotonic()
             self.state.frames_in += 1
-            if data.left.frame_number > self.last_left_frame+1 and self.last_left_frame > 0:
-                self.state.frames_missed += (data.left.frame_number-(self.last_left_frame+1))
-            self.last_left_frame = data.left.frame_number
+            # Count missed frames from the left eye's frame numbers, or the right eye's when only the right eye is
+            # tracked (an untracked eye's frame number stays 0). If the tracked eye changes (e.g. a new config is
+            # loaded), start over so the switch is not counted as missed frames.
+            eye = self.state.tracked_eyes()[0]
+            if eye != self.frame_eye:
+                self.frame_eye = eye
+                self.last_frame = 0
+            frame_number = getattr(data, eye).frame_number
+            if frame_number > self.last_frame+1 and self.last_frame > 0:
+                self.state.frames_missed += (frame_number-(self.last_frame+1))
+            self.last_frame = frame_number
 
             if self.state.calibrating:
                 # Assign values for current calibration stuff. 
@@ -58,12 +67,15 @@ class DataPipeline:
                     self.state.left_dpi_output.write(self.state.mouse_mode_xy)
 
             if self.state.calibration_eye in ("Right", "Both"):            
+                # CR (P1-pupil) and DPI (P1-P4) are both computed and written to their own outputs, as for the left eye.
                 if not self.state.is_mouse_mode:
-                    right_output = data.right.cr - data.right.p4
-                    right_output = self.state.right_cal.transform(right_output)
+                    right_output = self.state.right_cal.transform(data.right.cr - data.right.pupil)
                     self.state.right_output.write(right_output)
+                    right_dpi_output = self.state.right_dpi.transform(data.right.cr - data.right.p4)
+                    self.state.right_dpi_output.write(right_dpi_output)
                 else:
                     self.state.right_output.write(self.state.mouse_mode_xy)
+                    self.state.right_dpi_output.write(self.state.mouse_mode_xy)
 
             pupil_output = Point(data.left.pupil_area, data.right.pupil_area)
             pupil_output = self.state.pupil_cal.transform(pupil_output)

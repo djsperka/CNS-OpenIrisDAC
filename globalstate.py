@@ -43,7 +43,8 @@ class GlobalState:
         self.display_dpi = True     # main graph shows DPI (P1-P4) eye position
         self.left_output = AnalogOutputPair()       # CR output
         self.left_dpi_output = AnalogOutputPair()   # DPI output
-        self.right_output = AnalogOutputPair()
+        self.right_output = AnalogOutputPair()      # right CR output
+        self.right_dpi_output = AnalogOutputPair()  # right DPI output
         self.pupil_output = AnalogOutputPair()
 
         self.last_eyes_data = EyesData()
@@ -97,11 +98,18 @@ class GlobalState:
         self.calibration_vpdx = 0.4
         self.calibration_vpdy = 0.4
         self.calibration_eye = 'Left'
+        # Eye set from the command line or tracker settings. When set, it takes precedence over the config file's eye.
+        self.calibration_eye_override: str|None = None
         self.left_x_channel = 'USB-AO16-8E-ch0'
         self.left_y_channel = 'USB-AO16-8E-ch1'
         self.pupil_x_channel = 'USB-AO16-8E-ch5'
         self.left_dpi_x_channel = 'None'
         self.left_dpi_y_channel = 'None'
+        self.right_x_channel = 'None'
+        self.right_y_channel = 'None'
+        self.pupil_y_channel = 'None'       # right pupil
+        self.right_dpi_x_channel = 'None'
+        self.right_dpi_y_channel = 'None'
         self.recording_folder = str(Path(__file__).resolve().parent)
 
         # serialized config as of last load/save; used by config_changed()
@@ -183,7 +191,10 @@ class GlobalState:
         self.calibration_vmax_px_per_sec = cfg['calibration']['vmax_px_per_sec']
         self.calibration_vpdx = cfg['calibration']['vpdx']
         self.calibration_vpdy = cfg['calibration']['vpdy']
-        self.calibration_eye = cfg['calibration']['eye']
+        cfg_eye = cfg['calibration']['eye']
+        if self.calibration_eye_override and self.calibration_eye_override != cfg_eye:
+            logger.info(f"Using eye {self.calibration_eye_override} (command line/tracker settings) instead of config file eye {cfg_eye}")
+        self.calibration_eye = self.calibration_eye_override or cfg_eye
 
         try:
             self.left_x_channel = cfg['output']['left_x_channel']
@@ -197,12 +208,24 @@ class GlobalState:
         except NonExistentKey:
             pass
         try:
+            self.right_x_channel = cfg['output']['right_x_channel']
+            self.right_y_channel = cfg['output']['right_y_channel']
+            self.pupil_y_channel = cfg['output']['pupil_y_channel']
+            self.right_dpi_x_channel = cfg['output']['right_dpi_x_channel']
+            self.right_dpi_y_channel = cfg['output']['right_dpi_y_channel']
+        except NonExistentKey:
+            pass
+        try:
             self.recording_folder = str(cfg['recording']['folder'])
         except NonExistentKey:
             pass
 
         # snapshot of state as loaded, for change detection
         self._saved_config_str = tomlkit.dumps(self._build_config())
+
+    def tracked_eyes(self) -> list[str]:
+        """Eyes being tracked, from calibration_eye: ['left'], ['right'] or ['left', 'right']."""
+        return {'Left': ['left'], 'Right': ['right'], 'Both': ['left', 'right']}.get(self.calibration_eye, ['left'])
 
     def config_changed(self) -> bool:
         """Return True if current config settings differ from those last loaded or saved."""
@@ -230,6 +253,11 @@ class GlobalState:
         output.add('pupil_x_channel', self.pupil_x_channel)
         output.add('left_dpi_x_channel', self.left_dpi_x_channel)
         output.add('left_dpi_y_channel', self.left_dpi_y_channel)
+        output.add('right_x_channel', self.right_x_channel)
+        output.add('right_y_channel', self.right_y_channel)
+        output.add('pupil_y_channel', self.pupil_y_channel)
+        output.add('right_dpi_x_channel', self.right_dpi_x_channel)
+        output.add('right_dpi_y_channel', self.right_dpi_y_channel)
         cfg.add('output', output)
         recording = tomlkit.table()
         recording.add('folder', self.recording_folder)

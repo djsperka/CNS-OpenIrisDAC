@@ -38,6 +38,9 @@ CAL_GRAPH_TOP_RIGHT = (5.1, 5.1)
 MAX_VOLTS = 5.0
 CR_COLOR = 'DeepSkyBlue'
 DPI_COLOR = 'MediumSeaGreen'
+RIGHT_CR_COLOR = 'firebrick1'       # right eye colors, so the eyes can be told apart on the main graph
+RIGHT_DPI_COLOR = 'DarkOrange'
+RIGHT_PUPIL_COLOR = 'MediumOrchid'
 PUPIL_COLOR = 'goldenrod1'
 
 
@@ -132,36 +135,41 @@ class GUI:
         self.state = state
         self.calibrator = calibrator
 
+    def all_cal_fields(self) -> list[GUIField]:
+        """All calibration GUIFields in the window: CR and DPI fields and pupil gain for each eye tab."""
+        fields = []
+        for eye in self.cr_fields_by_eye:
+            fields += self.cr_fields_by_eye[eye] + self.dpi_fields_by_eye[eye] + [self.pupil_field_by_eye[eye]]
+        return fields
+
     def update_sliders(self):
-        self.lbx.sync_state(self.window)
-        self.lby.sync_state(self.window)
-        self.lgx.sync_state(self.window)
-        self.lgy.sync_state(self.window)
-        self.lr.sync_state(self.window)
-        #self.plb.sync_state(self.window)
-        self.plg.sync_state(self.window)
-        for f in self.dpi_fields:
+        for f in self.all_cal_fields():
             f.sync_state(self.window)
 
+    # Analog output channel combo box keys. Each is also the name of the GlobalState attribute holding that channel's key.
+    LEFT_CHANNEL_KEYS = ['left_x_channel', 'left_y_channel', 'pupil_x_channel', 'left_dpi_x_channel', 'left_dpi_y_channel']
+    RIGHT_CHANNEL_KEYS = ['right_x_channel', 'right_y_channel', 'pupil_y_channel', 'right_dpi_x_channel', 'right_dpi_y_channel']
+
+    def _output_for(self, channel:str) -> AnalogOutput:
+        """The AnalogOutput for an output_dict key, or a do-nothing AnalogOutput for 'None' or a channel that isn't present."""
+        return self.state.output_dict.get(channel, AnalogOutput()) if channel != 'None' else AnalogOutput()
+
     def update_output_channels(self):
-        """Event callback for any of the analog output channel combo boxes. Only the left eye outputs are configured here! The state variables
-        containing the keys are also updated, but are only used when the config is saved. This method will get called twice, as there are two events
-        associated with changing a selection. The first will have all current values, the second call will see the changed value.
+        """Event callback for any of the analog output channel combo boxes. The state variables containing the keys are also
+        updated, but are only used when the config is saved. Channels whose combo box is not in the window (the right eye
+        channels when the right eye is not tracked) keep their current (loaded) value. This method will get called twice, as
+        there are two events associated with changing a selection. The first will have all current values, the second call
+        will see the changed value.
         """
-        self.state.left_x_channel = self.window['left_x_channel'].get()
-        self.state.left_y_channel = self.window['left_y_channel'].get()
-        self.state.pupil_x_channel = self.window['pupil_x_channel'].get()
-        self.state.left_dpi_x_channel = self.window['left_dpi_x_channel'].get()
-        self.state.left_dpi_y_channel = self.window['left_dpi_y_channel'].get()
-        left_x = self.state.output_dict[self.window['left_x_channel'].get()] if self.window['left_x_channel'].get() != 'None' else AnalogOutput()
-        left_y = self.state.output_dict[self.window['left_y_channel'].get()] if self.window['left_y_channel'].get() != 'None' else AnalogOutput()
-        left_pupil = self.state.output_dict[self.window['pupil_x_channel'].get()] if self.window['pupil_x_channel'].get() != 'None' else AnalogOutput()
-        right_pupil = AnalogOutput()
-        left_dpi_x = self.state.output_dict[self.state.left_dpi_x_channel] if self.state.left_dpi_x_channel != 'None' else AnalogOutput()
-        left_dpi_y = self.state.output_dict[self.state.left_dpi_y_channel] if self.state.left_dpi_y_channel != 'None' else AnalogOutput()
-        self.state.left_output = AnalogOutputPair(left_x, left_y)
-        self.state.left_dpi_output = AnalogOutputPair(left_dpi_x, left_dpi_y)
-        self.state.pupil_output = AnalogOutputPair(left_pupil, right_pupil)
+        for key in self.LEFT_CHANNEL_KEYS + self.RIGHT_CHANNEL_KEYS:
+            if key in self.window.AllKeysDict:
+                setattr(self.state, key, self.window[key].get())
+        out = lambda key: self._output_for(getattr(self.state, key))
+        self.state.left_output = AnalogOutputPair(out('left_x_channel'), out('left_y_channel'))
+        self.state.left_dpi_output = AnalogOutputPair(out('left_dpi_x_channel'), out('left_dpi_y_channel'))
+        self.state.right_output = AnalogOutputPair(out('right_x_channel'), out('right_y_channel'))
+        self.state.right_dpi_output = AnalogOutputPair(out('right_dpi_x_channel'), out('right_dpi_y_channel'))
+        self.state.pupil_output = AnalogOutputPair(out('pupil_x_channel'), out('pupil_y_channel'))
         
     def update_graph(self):
         # clear graph
@@ -178,6 +186,8 @@ class GUI:
             graph_y_max = MAX_VOLTS / self.state.calibration_vpdy
             right_x = self.state.right_output.v_out.x / self.state.calibration_vpdx
             right_y = self.state.right_output.v_out.y / self.state.calibration_vpdy
+            right_dpi_x = self.state.right_dpi_output.v_out.x / self.state.calibration_vpdx
+            right_dpi_y = self.state.right_dpi_output.v_out.y / self.state.calibration_vpdy
             left_x = self.state.left_output.v_out.x / self.state.calibration_vpdx
             left_y = self.state.left_output.v_out.y / self.state.calibration_vpdy
             left_dpi_x = self.state.left_dpi_output.v_out.x / self.state.calibration_vpdx
@@ -189,6 +199,8 @@ class GUI:
             graph_y_max = MAX_VOLTS
             right_x = self.state.right_output.v_out.x
             right_y = self.state.right_output.v_out.y
+            right_dpi_x = self.state.right_dpi_output.v_out.x
+            right_dpi_y = self.state.right_dpi_output.v_out.y
             left_x = self.state.left_output.v_out.x
             left_y = self.state.left_output.v_out.y
             left_dpi_x = self.state.left_dpi_output.v_out.x
@@ -232,6 +244,8 @@ class GUI:
 
         rx = clipx(right_x)
         ry = clipy(right_y)
+        rdx = clipx(right_dpi_x)
+        rdy = clipy(right_dpi_y)
         lx = clipx(left_x) 
         ly = clipy(left_y)
         ldx = clipx(left_dpi_x)
@@ -241,14 +255,21 @@ class GUI:
 
         # Only draw points for tracked eye(s)
         if self.state.calibration_eye in ("Right", "Both"):
-            self.graph.draw_point((rx, ry), size=.30, color='firebrick1')
+            if self.state.display_cr:
+                self.graph.draw_point((rx, ry), size=.30, color=RIGHT_CR_COLOR)
+            if self.state.display_dpi:
+                self.graph.draw_point((rdx, rdy), size=.30, color=RIGHT_DPI_COLOR)
         if self.state.calibration_eye in ("Left", "Both"):
             if self.state.display_cr:
                 self.graph.draw_point((lx, ly), size=.30, color=CR_COLOR)
             if self.state.display_dpi:
                 self.graph.draw_point((ldx, ldy), size=.30, color=DPI_COLOR)
         #self.graph.draw_point((px, py), size=.30, color='DarkGoldenrod1')
-        self.graph.draw_circle((0,0), px, line_color=PUPIL_COLOR)
+        # pupil size is drawn as a circle centered at the origin: left pupil is pupil_output x, right pupil is pupil_output y
+        if self.state.calibration_eye in ("Left", "Both"):
+            self.graph.draw_circle((0,0), px, line_color=PUPIL_COLOR)
+        if self.state.calibration_eye in ("Right", "Both"):
+            self.graph.draw_circle((0,0), py, line_color=RIGHT_PUPIL_COLOR)
         
         # int0 = self.state.last_eyes_data.extra.ints[0] & 1
         # int1 = self.state.last_eyes_data.extra.ints[1] & 1
@@ -305,9 +326,10 @@ class GUI:
         """
 
         if self.calibrator is not None:
-            m = self.calibrator.measurements.copy()     # make copy in case something is added during write
-            b, tempCal = self.calibrator.get_cal()
-            bd, tempDpiCal = self.calibrator.get_dpi_cal()
+            eye = self.cal_view_eye
+            m = self.calibrator.get_measurements(eye).copy()     # make copy in case something is added during write
+            b, tempCal = self.calibrator.get_cal(eye)
+            bd, tempDpiCal = self.calibrator.get_dpi_cal(eye)
             self.update_raw_graph(self.raw_graph, m, sig='crsig')
             self.update_cal_graph(self.cal_graph, m, tempCal, sig='crsig')
             self.update_raw_graph(self.raw_dpi_graph, m, sig='dpisig')
@@ -387,21 +409,24 @@ class GUI:
         """Make the calibration-tuning tab for one eye. eye is 'left' or 'right'.
         CR fields are bound to state.<eye>_cal, DPI fields to state.<eye>_dpi. Element keys are prefixed with the eye
         ('left_x_bias', 'right_dpi_x_bias', 'left_zero', ...).
-        The PUPIL gain and the main graph column are not per-eye, so they only appear on the left eye tab.
+        The PUPIL gain is bound to state.pupil_cal: x_gain for the left pupil, y_gain for the right pupil.
+        The main graph column is not per-eye, so it only appears on the left eye tab.
         """
         assert eye in ('left', 'right'), f"eye must be 'left' or 'right', not {eye!r}"
         is_left = eye == 'left'
 
         # CR (P1-P0) calibration fields, bound to <eye>_cal
-        cr_fields = self.make_cal_fields(getattr(self.state, f'{eye}_cal'), eye, CR_COLOR)
+        # Colors match this eye's points on the main graph.
+        cr_color, dpi_color = (CR_COLOR, DPI_COLOR) if is_left else (RIGHT_CR_COLOR, RIGHT_DPI_COLOR)
+        cr_fields = self.make_cal_fields(getattr(self.state, f'{eye}_cal'), eye, cr_color)
         # DPI (P1-P4) calibration fields, bound to <eye>_dpi
-        dpi_fields = self.make_cal_fields(getattr(self.state, f'{eye}_dpi'), f'{eye}_dpi', DPI_COLOR)
+        dpi_fields = self.make_cal_fields(getattr(self.state, f'{eye}_dpi'), f'{eye}_dpi', dpi_color)
         self.cr_fields_by_eye[eye] = cr_fields
         self.dpi_fields_by_eye[eye] = dpi_fields
 
         cr_col_layout = [[sg.Frame('CR',
             [[f.get_layout()] for f in cr_fields] +
-            [[sg.Button(' Zero ', key=f'{eye}_zero', enable_events=True, button_color='DeepSkyBlue')]], font=self.HEADER_FONT)]]
+            [[sg.Button(' Zero ', key=f'{eye}_zero', enable_events=True, button_color=cr_color)]], font=self.HEADER_FONT)]]
 
         if is_left:
             # window_loop and update_sliders refer to the left eye fields by these names.
@@ -410,21 +435,25 @@ class GUI:
             self.cr_fields = cr_fields
             self.dpi_fields = dpi_fields
 
-            # pupil gain is shared by both eyes (state.pupil_cal), so it only goes on the left tab.
-            self.plg = GUIField(
-                'LPupil Gain', 'left_pupil_gain', self.FIELD_SIZE,
-                self.state.pupil_cal, 'x_gain', gain_factor=self.pupil_gain_factor,
-                increment=0.05, multiplicative=True, flip_enabled=False,
-                slider_enabled=True, slider_minimum=self.GAIN_MIN, slider_maximum=self.GAIN_MAX, slider_resolution=self.GAIN_RES, color=PUPIL_COLOR
-                )
-            cr_col_layout += [[sg.Frame('PUPIL', [[self.plg.get_layout()]], font=self.HEADER_FONT)]]
+        # pupil gain. Both pupils share state.pupil_cal: the left pupil area is its x, the right pupil area its y.
+        pupil_field = GUIField(
+            f'{eye[0].upper()}Pupil Gain', f'{eye}_pupil_gain', self.FIELD_SIZE,
+            self.state.pupil_cal, 'x_gain' if is_left else 'y_gain', gain_factor=self.pupil_gain_factor,
+            increment=0.05, multiplicative=True, flip_enabled=False,
+            slider_enabled=True, slider_minimum=self.GAIN_MIN, slider_maximum=self.GAIN_MAX, slider_resolution=self.GAIN_RES,
+            color=PUPIL_COLOR if is_left else RIGHT_PUPIL_COLOR
+            )
+        self.pupil_field_by_eye[eye] = pupil_field
+        if is_left:
+            self.plg = pupil_field
+        cr_col_layout += [[sg.Frame('PUPIL', [[pupil_field.get_layout()]], font=self.HEADER_FONT)]]
 
         cr_col = sg.Column(cr_col_layout, expand_y=True)
 
         dpi_col = sg.Column(
             [[sg.Frame('DPI',
                 [[f.get_layout()] for f in dpi_fields] +
-                [[sg.Button(' Zero ', key=f'{eye}_dpi_zero', enable_events=True, button_color='MediumSeaGreen')]], font=self.HEADER_FONT)]],
+                [[sg.Button(' Zero ', key=f'{eye}_dpi_zero', enable_events=True, button_color=dpi_color)]], font=self.HEADER_FONT)]],
             expand_y=True)
 
         row = [cr_col, dpi_col]
@@ -433,31 +462,43 @@ class GUI:
 
         return sg.Tab(f'{eye.capitalize()} Eye', [row])
 
+    def _channel_combo(self, label:str, key:str) -> list:
+        """One settings row: label and a combo box for choosing the output channel stored in state.<key>."""
+        current = getattr(self.state, key)
+        return [sg.Text(label, size=(6,1)),
+                sg.Combo(self.output_list, default_value=current if current in self.output_list else 'None', key=key, enable_events=True)]
+
     def make_settings_tab(self) -> sg.Tab:
-        """Make the settings tab: data folder and analog output channel assignments."""
+        """Make the settings tab: data folder and analog output channel assignments.
+        The right eye channels are shown only when the right eye is tracked.
+        """
         self.output_list = list(self.state.output_dict.keys())
         self.output_list.insert(0, 'None')
+        labels = ['CR X: ', 'CR Y: ', 'Pupil: ', 'DPI X: ', 'DPI Y: ']
+        channel_frames = [sg.Frame('Left eye', [self._channel_combo(l, k) for l, k in zip(labels, self.LEFT_CHANNEL_KEYS)])]
+        if self.state.calibration_eye in ('Right', 'Both'):
+            channel_frames.append(sg.Frame('Right eye', [self._channel_combo(l, k) for l, k in zip(labels, self.RIGHT_CHANNEL_KEYS)]))
         settings_layout = [
             [sg.Text('Data folder: '), sg.Input(self.state.recording_folder, key='rec-folder', size=(50,1), enable_events=True),
              sg.FolderBrowse(initial_folder=self.state.recording_folder)],
             [sg.Text('Channels: ')],
-
-            # find each output list key in self.state.output_dict.keys()
-            [sg.Text('CR X: '), sg.Combo(self.output_list, default_value=self.state.left_x_channel if self.state.left_x_channel in self.output_list else 'None',
-                                           key='left_x_channel', enable_events=True)],
-            [sg.Text('CR Y: '), sg.Combo(self.output_list, default_value=self.state.left_y_channel if self.state.left_y_channel in self.output_list else 'None',
-                                            key='left_y_channel', enable_events=True)],
-            [sg.Text('Pupil: '), sg.Combo(self.output_list, default_value=self.state.pupil_x_channel if self.state.pupil_x_channel in self.output_list else 'None',
-                                            key='pupil_x_channel', enable_events=True)],
-            [sg.Text('DPI X: '), sg.Combo(self.output_list, default_value=self.state.left_dpi_x_channel if self.state.left_dpi_x_channel in self.output_list else 'None',
-                                            key='left_dpi_x_channel', enable_events=True)],
-            [sg.Text('DPI Y: '), sg.Combo(self.output_list, default_value=self.state.left_dpi_y_channel if self.state.left_dpi_y_channel in self.output_list else 'None',
-                                            key='left_dpi_y_channel', enable_events=True)]
+            channel_frames
         ]
         return sg.Tab('Settings', settings_layout)
 
     def make_calibration_tab(self) -> sg.Tab:
-        """Make the tab with the calibration plots (raw and fit, for CR and DPI) and fit controls."""
+        """Make the tab with the calibration plots (raw and fit, for CR and DPI) and fit controls.
+        The plots show one eye's measurements and fits (self.cal_view_eye). When both eyes are tracked, radio
+        buttons choose which eye is shown; the fit and accept buttons always act on every tracked eye.
+        """
+        tracked = self.state.tracked_eyes()
+        self.cal_view_eye = tracked[0]
+        if len(tracked) > 1:
+            eye_row = [sg.Text('Show eye: ')] + [sg.Radio(eye.capitalize(), 'cal-eye', key=f'cal-eye-{eye}', default=(eye == self.cal_view_eye),
+                                                          enable_events=True) for eye in tracked]
+        else:
+            eye_row = [sg.Text(f'Eye: {self.cal_view_eye.capitalize()}')]
+
         self.raw_graph = sg.Graph(canvas_size=RAW_GRAPH_CANVAS_SIZE, graph_bottom_left=RAW_GRAPH_BOTTOM_LEFT, graph_top_right=RAW_GRAPH_TOP_RIGHT, background_color='white', key='cal-raw-cr')
         self.cal_graph = sg.Graph(canvas_size=CAL_GRAPH_CANVAS_SIZE, graph_bottom_left=CAL_GRAPH_BOTTOM_LEFT, graph_top_right=CAL_GRAPH_TOP_RIGHT, background_color='white', key='cal-fit-cr')
         cr_column = sg.Column([[sg.Text('CR', font=self.HEADER_FONT)],[self.raw_graph],[self.cal_graph]], element_justification='center')
@@ -467,7 +508,8 @@ class GUI:
         dpi_column = sg.Column([[sg.Text('DPI', font=self.HEADER_FONT)],[self.raw_dpi_graph],[self.cal_dpi_graph]], element_justification='center')
 
         # second column for other stuff.
-        other_column = sg.Column([[sg.Button('Try to fit', key='do-cal-fit', enable_events=True)],
+        other_column = sg.Column([eye_row,
+                                  [sg.Button('Try to fit', key='do-cal-fit', enable_events=True)],
                                   [sg.Button('Edit points', key='cal-edit-points', enable_events=True)],
                                   [sg.Button('Accept fit', key='cal-accept', enable_events=True)],
                                   [sg.Button('Clear', key='cal-clear', enable_events=True)]])
@@ -489,11 +531,16 @@ class GUI:
         # GUIFields for each eye tab, keyed by 'left'/'right'. Filled in by make_eye_tab.
         self.cr_fields_by_eye = {}
         self.dpi_fields_by_eye = {}
+        self.pupil_field_by_eye = {}
 
-        lt = self.make_eye_tab('left')
+        # The left eye tab is always present because it also holds the main graph, pupil and recording controls.
+        # The right eye tab is added only when the right eye is tracked.
+        eye_tabs = [self.make_eye_tab('left')]
+        if self.state.calibration_eye in ('Right', 'Both'):
+            eye_tabs.append(self.make_eye_tab('right'))
         ct = self.make_calibration_tab()
         st = self.make_settings_tab()
-        tabs = sg.TabGroup([[lt,ct,st]], key='tabs', expand_y=True)
+        tabs = sg.TabGroup([eye_tabs + [ct,st]], key='tabs', expand_y=True)
 
         self.layout = [
             [sg.Menu(menu_def)],
@@ -569,14 +616,7 @@ class GUI:
                 self.state.display_dpi = values['display_dpi']
 
             # Update states
-            self.lbx.update(self.window, event, values)
-            self.lby.update(self.window, event, values)
-            self.lgx.update(self.window, event, values)
-            self.lgy.update(self.window, event, values)
-            self.lr.update(self.window, event, values)
-            #self.plb.update(self.window, event, values)
-            self.plg.update(self.window, event, values)
-            for f in self.dpi_fields:
+            for f in self.all_cal_fields():
                 f.update(self.window, event, values)
 
             # checkbox? 
@@ -600,32 +640,15 @@ class GUI:
                 # print(e)
 
             # Update output channels
-            if event in ['left_x_channel', 'left_y_channel', 'right_x_channel', 'right_y_channel', 'pupil_x_channel', 'pupil_y_channel',
-                         'left_dpi_x_channel', 'left_dpi_y_channel']:
+            if event in self.LEFT_CHANNEL_KEYS + self.RIGHT_CHANNEL_KEYS:
                 self.update_output_channels()
 
-            # Zero left CR (P1-pupil)
-            if event == 'left_zero':
-                last_left = self.state.last_eyes_data.left.cr - self.state.last_eyes_data.left.pupil
-                self.state.left_cal.x_bias = -last_left.x
-                self.state.left_cal.y_bias = -last_left.y
-                logger.info(f"Zero CR: bias {self.state.left_cal.x_bias}, {self.state.left_cal.y_bias}")
-                self.lbx.sync_state(self.window)
-                self.lby.sync_state(self.window)
-
-            # Zero left DPI (P1-P4)
-            if event == 'left_dpi_zero':
-                last_left = self.state.last_eyes_data.left.cr - self.state.last_eyes_data.left.p4
-                self.state.left_dpi.x_bias = -last_left.x
-                self.state.left_dpi.y_bias = -last_left.y
-                logger.info(f"Zero DPI: bias {self.state.left_dpi.x_bias}, {self.state.left_dpi.y_bias}")
-                self.dbx.sync_state(self.window)
-                self.dby.sync_state(self.window)
-
-            
-            # Zero right
-            if event == 'right_zero':
-                pass
+            # Zero CR (P1-pupil) or DPI (P1-P4) for whichever eye tab's Zero button was pressed
+            for eye in self.cr_fields_by_eye:
+                if event == f'{eye}_zero':
+                    self.zero_bias(eye, dpi=False)
+                elif event == f'{eye}_dpi_zero':
+                    self.zero_bias(eye, dpi=True)
 
             # Switch left and right
             if event == 'switch':
@@ -646,10 +669,15 @@ class GUI:
                     first = True
 
             if self.calibrator is not None:
+                # choose which eye's measurements/fits the calibration graphs show
+                if event in ('cal-eye-left', 'cal-eye-right'):
+                    self.cal_view_eye = event.removeprefix('cal-eye-')
+                    self.update_calibration_graphs()
+
                 if event == 'cal-edit-points':
-                    b, m = self.edit_points(self.calibrator.measurements)
+                    b, m = self.edit_points(self.calibrator.get_measurements(self.cal_view_eye))
                     if b:
-                        self.calibrator.measurements = m
+                        self.calibrator.set_measurements(self.cal_view_eye, m)
 
                 if event == 'do-cal-fit':
                     self.calibrator.dofit()
@@ -659,10 +687,13 @@ class GUI:
                     self.update_calibration_graphs()
 
                 if event == 'cal-accept':
-                    # accept each valid fit into its own calibration: CR -> left_cal, DPI -> left_dpi
+                    # accept each valid fit into its own calibration, for each tracked eye: CR -> <eye>_cal, DPI -> <eye>_dpi
                     accepted = False
-                    for name, (b, cal), target in (('CR', self.calibrator.get_cal(), self.state.left_cal),
-                                                   ('DPI', self.calibrator.get_dpi_cal(), self.state.left_dpi)):
+                    fits = []
+                    for eye in self.state.tracked_eyes():
+                        fits += [(f'{eye} CR', self.calibrator.get_cal(eye), getattr(self.state, f'{eye}_cal')),
+                                 (f'{eye} DPI', self.calibrator.get_dpi_cal(eye), getattr(self.state, f'{eye}_dpi'))]
+                    for name, (b, cal), target in fits:
                         if b:
                             with cal_lock:
                                 target.x_bias = cal.x_bias
@@ -688,11 +719,27 @@ class GUI:
                 self.update_calibration_graphs()    # TEMP HACK
 
                 # Get eye data error, if any
-                error = self.state.last_eyes_data.get_error(left_p4=self.state.display_dpi, right_p4=True)
+                tracked = self.state.tracked_eyes()
+                error = self.state.last_eyes_data.get_error(left='left' in tracked, right='right' in tracked,
+                                                            left_p4=self.state.display_dpi, right_p4=self.state.display_dpi)
                 if error:
                     self.window['error'].update(value = error, text_color='red')
                 else:
                     self.window['error'].update(value = 'Tracking', text_color='lawn green')
+
+    def zero_bias(self, eye:str, dpi:bool):
+        """Set the x/y bias of an eye's CR calibration (P1-pupil) or DPI calibration (P1-P4) so that
+        the most recent eye position maps to zero, then update that eye's bias fields in the window.
+        """
+        eye_data = getattr(self.state.last_eyes_data, eye)
+        raw = eye_data.cr - (eye_data.p4 if dpi else eye_data.pupil)
+        cal = getattr(self.state, f'{eye}_dpi' if dpi else f'{eye}_cal')
+        cal.x_bias = -raw.x
+        cal.y_bias = -raw.y
+        logger.info(f"Zero {eye} {'DPI' if dpi else 'CR'}: bias {cal.x_bias}, {cal.y_bias}")
+        fields = (self.dpi_fields_by_eye if dpi else self.cr_fields_by_eye)[eye]
+        fields[0].sync_state(self.window)   # x bias
+        fields[1].sync_state(self.window)   # y bias
 
     def start_recording(self, prefix:str):
         """Start a recording, reporting any failure to the user."""
@@ -858,7 +905,8 @@ if __name__ == "__main__":
     parser.add_argument("--port", help="Port of OpenIrisServer", default=9003, type=int)
     parser.add_argument("--cal-port", help="Port of calibrator server", default=9292, type=int)
     parser.add_argument("--fps", help="Capture rate, in frames per second, of eye tracker.", type=int, default=0)
-    parser.add_argument("--eye", help="Eye to calibrate from. If single camera, configure it correctly. If dual, then this must be specified.", type=str, default='')
+    parser.add_argument("--eye", help="Eye(s) tracked: Left, Right or Both (case-insensitive). Overrides tracker settings and the config file. If single camera, configure it correctly. If dual, then this must be specified.",
+                        type=str.capitalize, choices=['Left', 'Right', 'Both'], default='')
     parser.add_argument("--tracker-folder", help="Folder with the EyeTrackerSettings.xml file", type=str, default='')
     parser.add_argument("--subject", help="Current subject (part of path to config file)", type=str, default=None)
     parser.add_argument("--record", help="Start recording binary data at startup, using this filename prefix", type=str, default=None, metavar='PREFIX')
@@ -886,6 +934,10 @@ if __name__ == "__main__":
         gs.calibration_eye = calibration_eye
     else:
         gs.calibration_eye = args.eye
+    # The eye from --eye, or from the tracker settings, takes precedence over the eye in the subject's config file.
+    # With --fake and no --eye there is no tracker, so the config file's eye is used.
+    if args.eye or not args.fake:
+        gs.calibration_eye_override = gs.calibration_eye
     logger.info(f"Using {gs.calibration_eye} eye for calibration.")
     logger.info(f"Using capture frame rate of {gs.capture_fps}fps for calibration measurements")
 
