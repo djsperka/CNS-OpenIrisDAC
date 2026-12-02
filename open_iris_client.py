@@ -122,22 +122,28 @@ class EyesData:
     def __repr__(self):
         return f"EyesData\n\tLeft: {repr(self.left)}\n\tRight: {repr(self.right)}\n\tExtra: {self.extra}"
     
-    def get_error(self, left_p4:bool=True, right_p4:bool=True) -> str:
+    def get_error(self, left_p4:bool=True, right_p4:bool=True, left:bool=True, right:bool=True) -> str:
+        """Error string for the frame, or ''. left/right False skips that eye entirely (e.g. not tracked);
+        left_p4/right_p4 False ignores a missing P4 for that eye."""
         if self.error:
             return self.error
         error = ''
-        if self.left.cr_error or (self.left.p4_error and left_p4):
+        left_p4 = left_p4 and left
+        right_p4 = right_p4 and right
+        left_cr_error = self.left.cr_error if left else ''
+        right_cr_error = self.right.cr_error if right else ''
+        if left_cr_error or (self.left.p4_error and left_p4):
             error += f"Left:"
-            if self.left.cr_error:
-                error += f" {self.left.cr_error}"
+            if left_cr_error:
+                error += f" {left_cr_error}"
             if self.left.p4_error and left_p4:
                 error += f" {self.left.p4_error}"
-            if self.right.cr_error or (self.right.p4_error and right_p4):
+            if right_cr_error or (self.right.p4_error and right_p4):
                 error += ', '
-        if self.right.cr_error or (self.right.p4_error and right_p4):
+        if right_cr_error or (self.right.p4_error and right_p4):
             error += f"Right:"
-            if self.right.cr_error:
-                error += f" {self.right.cr_error}"
+            if right_cr_error:
+                error += f" {right_cr_error}"
             if self.right.p4_error and right_p4:
                 error += f" {self.right.p4_error}"
 
