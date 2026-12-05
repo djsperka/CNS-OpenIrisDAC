@@ -16,20 +16,12 @@ if __name__ == "__main__":
     dio_thread = DIOThread(dio_stop_event, gs)
     dio_thread.start()
 
-    last_bits = gs.calibration_diobits
     logger.info("Press and release buttons, ctrl-C to exit")
     logger.info(f"new bits {gs.calibration_diobits:0x}")
     try:
         while True:
-            if gs.calibration_diobits != last_bits:
-                gstate = " UP "
-                rstate = " UP "
-                if gs.calibration_diobits&0x1:
-                    gstate = "DOWN"
-                if gs.calibration_diobits&0x2:
-                    rstate = "DOWN"
-                logger.info(f"GREEN - {gstate}   RED - {rstate}")
-                last_bits = gs.calibration_diobits
+            bits = gs.calibration_diobits
+            print(f"{bits & 0xFF:08b}")
             time.sleep(0.1)
     except KeyboardInterrupt:
         dio_stop_event.set()
