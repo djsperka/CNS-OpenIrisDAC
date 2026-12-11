@@ -8,10 +8,9 @@ import logging
 logger = logging.getLogger("DataPipeline")
 
 class DataPipeline:
-    def __init__(self, state:GlobalState, generator:EyeDataGenerator, populate_extra:bool = True):
+    def __init__(self, state:GlobalState, generator:EyeDataGenerator):
         self.state = state
         self.generator = generator
-        self.populate_extra = populate_extra
         self.last_left_frame = 0
 
     def run(self, debug=False):
@@ -25,15 +24,14 @@ class DataPipeline:
                 self.state.frames_missed += (data.left.frame_number-(self.last_left_frame+1))
             self.last_left_frame = data.left.frame_number
 
+            # assign dio bits to data.extra.ints[8] 
+            data.extra.ints[8] = self.state.calibration_diobits
             if self.state.calibrating:
                 # Assign values for current calibration stuff. 
-                if self.populate_extra:
-                    # assign dio bits to data.extra.ints[8] 
-                    data.extra.ints[8] = self.state.calibration_diobits
-                    data.extra.doubles[5] = self.state.calibration_vpdx
-                    data.extra.doubles[6] = self.state.calibration_vpdy
-                    data.extra.doubles[7] = self.state.calibration_fixation_x
-                    data.extra.doubles[8] = self.state.calibration_fixation_y
+                data.extra.doubles[5] = self.state.calibration_vpdx
+                data.extra.doubles[6] = self.state.calibration_vpdy
+                data.extra.doubles[7] = self.state.calibration_fixation_x
+                data.extra.doubles[8] = self.state.calibration_fixation_y
 
                 # put the EyesData into the queue - it will get picked up by the calibration thread
                 self.state.calibration_queue.put(data)
