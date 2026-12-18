@@ -325,8 +325,44 @@ class GUI:
                 pp = cal.transform(Point(s[0], s[1]))
                 cal_graph.draw_point((pp.x, pp.y), color=self.colorlist[i % len(self.colorlist)], size=0.2)
 
+    # Live marker sizes (radius in graph units) for the Calibration tab plots
+    LIVE_RAW_RADIUS = 3
+    LIVE_CAL_RADIUS = 0.15
+    RAW_GRAPH_LIMIT = 100
+
+    def draw_live_markers(self):
+        """Draw the current (live) eye signal of the shown eye on the Calibration tab plots: the raw CR (cr-pupil)
+        and DPI (cr-p4) signals on the raw plots, and those signals transformed by the accepted calibration
+        (<eye>_cal, <eye>_dpi: what is written to the DAC, ignoring mouse mode) on the fit plots, in volts.
+        Signals with missing data are not drawn. Values off a plot are drawn at its edge.
+        """
+        data = self.state.last_eyes_data
+        if data.error:
+            return
+        eye = self.cal_view_eye
+        ed = getattr(data, eye)
+        right = eye == 'right'
+        with cal_lock:
+            cr_cal = copy.copy(getattr(self.state, f'{eye}_cal'))
+            dpi_cal = copy.copy(getattr(self.state, f'{eye}_dpi'))
+        signals = [
+            (not ed.cr_error, lambda: ed.cr - ed.pupil, cr_cal, self.raw_graph, self.cal_graph,
+             RIGHT_CR_COLOR if right else CR_COLOR),
+            (not (ed.cr_error or ed.p4_error), lambda: ed.cr - ed.p4, dpi_cal, self.raw_dpi_graph, self.cal_dpi_graph,
+             RIGHT_DPI_COLOR if right else DPI_COLOR),
+        ]
+        for ok, rawfn, cal, raw_graph, cal_graph, color in signals:
+            if not ok:
+                continue
+            raw = rawfn()
+            v = cal.transform(raw).clip(-MAX_VOLTS, MAX_VOLTS)
+            raw = Point(raw.x, raw.y).clip(-self.RAW_GRAPH_LIMIT, self.RAW_GRAPH_LIMIT)
+            raw_graph.draw_circle((raw.x, raw.y), self.LIVE_RAW_RADIUS, fill_color=color, line_color='black', line_width=2)
+            cal_graph.draw_circle((v.x, v.y), self.LIVE_CAL_RADIUS, fill_color=color, line_color='black', line_width=2)
+
     def update_calibration_graphs(self):
-        """Called on timer to update calibration graphs.
+        """Called on timer to update calibration graphs: the calibration measurements and fits, plus a live marker
+        for the current eye signal (see draw_live_markers).
         """
 
         if self.calibrator is not None:
@@ -338,6 +374,7 @@ class GUI:
             self.update_cal_graph(self.cal_graph, m, tempCal, sig='crsig')
             self.update_raw_graph(self.raw_dpi_graph, m, sig='dpisig')
             self.update_cal_graph(self.cal_dpi_graph, m, tempDpiCal, sig='dpisig')
+            self.draw_live_markers()
             # self.all_frames_in_text.update(self.state.frames_in)
             # self.calibration_frames_in_text.update(self.state.calibration_frames_in)
             # self.calibration_frames_out_text.update(self.state.calibration_frames_out)
