@@ -18,11 +18,13 @@ ___
 
 **Full description:** This program is a client of the streaming tracking data from the OpenIrisDPI control program. It receives per-frame eye data (pupil, corneal reflection P1, and the fourth Purkinje image P4) over UDP, applies a per-eye calibration, and writes the result as analog voltages on a DAC. A data acquisition system (e.g. Spike2) records those voltages to monitor eye position during an experiment.
 
-For the tracked eye, the program computes and outputs:
+For each tracked eye (left, right, or both), the program computes and outputs:
 
 - **CR** eye position: P1 − pupil center (x, y).
 - **DPI** eye position: P1 − P4 (x, y).
-- **Pupil** size (pupil area).
+- **Pupil** size (pupil area). The pupil output pair carries the left pupil on x and the right pupil on y.
+
+**"Left" and "Right" eyes:** This application uses the eye tracker's naming for the eyes, which describes the view from the cameras, not the subject's anatomy. In a typical two-camera setup, the "Left" camera tracks the subject's *right* eye, and the "Right" camera tracks the subject's *left* eye. Throughout this application and its docs, the "Left" eye means the eye tracked by the camera set as "Left" in the eye tracker settings, and the "Right" eye means the eye tracked by the "Right" camera. This includes the `--eye` option, the tab names, the config file, and the recorded data.
 
 Each signal has its own calibration (x/y bias, x/y gain, rotation). You can adjust it by hand in the GUI, or fit it automatically during a calibration session that a stimulus program drives (see [Calibration](#calibration)). The program can also record the raw frame data to a binary file (see [Recording data](#recording-data)).
 
@@ -39,6 +41,7 @@ Each signal has its own calibration (x/y bias, x/y gain, rotation). You can adju
 | `calibrator_analyzer.py` | Fits calibration parameters from fixation and button-press data. |
 | `diothread.py` | Polls the DAC's digital inputs (button presses) during calibration. |
 | `recorder.py` | Binary data recording, plus a reader for the recorded files. |
+| `cvtbindat.py` | Command-line tool for `.dat` recordings or the live OpenIrisDPI stream: lists frames where DIO bits in the extra ints are set or change (see [Command-line tools](#command-line-tools)). |
 | `dac_common.py`, `dac.py`, `nodac.py` | DAC abstraction: AccesIO USB / NI-DAQmx hardware, and a no-hardware stand-in. |
 | `eye_tracker_settings.py` | Reads OpenIrisDPI's `EyeTrackerSettings.xml` to detect frame rate and tracked eye. |
 | `icon.svg`, `icon.ico` | Application icon. `icon.svg` is the source; `icon.ico` (16–256 px) is used for the GUI windows on Windows. |
@@ -85,13 +88,15 @@ On startup the program asks you to select a *subject*. The subject determines wh
 | `--port N` | `9003` | UDP port of the OpenIrisDPI server. |
 | `--cal-port N` | `9292` | TCP port of the calibrator command server. 0 disables the server. |
 | `--fps N` | (auto) | Capture frame rate. By default it is read from `EyeTrackerSettings.xml`. |
-| `--eye Left\|Right\|Both` | (auto) | Tracked eye. By default it is read from `EyeTrackerSettings.xml`. |
+| `--eye Left\|Right\|Both` | (auto) | Tracked eye(s), case-insensitive. Overrides the tracker settings and the config file's eye. |
 | `--tracker-folder DIR` | (auto) | Folder containing `EyeTrackerSettings.xml`. By default it is found from the running `OpenIris.exe`. |
 | `--record PREFIX` | | Start recording binary data at startup, using this filename prefix. |
-| `--fake` | | Use simulated eye data instead of OpenIrisDPI. Defaults to 500 fps and the Left eye. |
+| `--fake` | | Use simulated eye data instead of OpenIrisDPI, for each tracked eye. Defaults to 500 fps. The eye comes from `--eye`, or else from the subject's config file. |
 | `--fake-speed DEG_PER_S` | `2.0` | Simulated gaze speed along its Lissajous path. |
 | `--fake-cr-noise DEG` | `0.05` | Simulated CR noise amplitude. |
 | `--fake-dpi-noise DEG` | `0.05` | Simulated DPI noise amplitude. |
+
+The tracked eye is chosen in this order: `--eye`, then `EyeTrackerSettings.xml`, then the subject's config file. The config file's eye is used only with `--fake` and no `--eye`.
 
 The environment variable `DAC_BACKEND` selects the DAC code: `dac` (real hardware, the default on Windows) or `nodac` (no hardware, the default elsewhere).
 
@@ -106,6 +111,9 @@ python gui.py --subject monkeyA --address 192.168.1.20 --record session1
 
 # Development without tracker or DAC (any OS)
 DAC_BACKEND=nodac python gui.py --fake --subject default
+
+# Simulated data for both eyes
+DAC_BACKEND=nodac python gui.py --fake --eye Both --subject default
 ```
 
 **The GUI:**
@@ -113,11 +121,19 @@ DAC_BACKEND=nodac python gui.py --fake --subject default
 - **Left Eye tab:**
   - Calibration controls (bias, gain, rotation) for CR, DPI, and pupil.
   - A **Zero** button for CR and for DPI, which sets the bias so the current eye position reads as zero.
-  - The main graph of calibrated eye position, in degrees.
+  - The main graph of calibrated eye position, in degrees. CR and DPI points for each tracked eye are drawn in their own colours (chosen with the Display checkboxes), along with a pupil circle for each tracked eye.
   - **Mouse Mode:** outputs follow the mouse over the graph, for testing the analog chain.
   - The **Recording** controls.
-- **Calibration tab:** raw and fitted calibration points, plus buttons to fit, edit points, accept the fit, or clear.
-- **Settings tab:** the data folder for recordings, and the assignment of DAC output channels to signals.
+- **Right Eye tab** (shown when the right eye is tracked): the same CR, DPI, and pupil calibration controls and **Zero** buttons for the right eye. The main graph, Mouse Mode, and Recording controls appear only on the Left Eye tab.
+- **Calibration tab:**
+  - A **Show eye** (Left/Right) choice selects which eye's points and fits are shown and edited.
+  - A CR column and a DPI column, each with a raw-data plot, a fit plot, and its own **Try to fit / Edit points / Accept fit / Clear** buttons. Each set acts only on its own signal:
+    - **Try to fit:** fits that signal for every tracked eye.
+    - **Edit points:** edits that signal's points for the displayed eye.
+    - **Accept fit:** applies each tracked eye's fit for that signal to its calibration.
+    - **Clear:** removes that signal's points and fits for both eyes. The other signal's data is kept.
+  - The plots show a live marker for the displayed eye, whether or not a calibration is running: the current CR/DPI signal on the raw plots, and its calibrated value (in volts) on the fit plots. Off-scale values are drawn at the plot edge, and a signal with missing data is not drawn.
+- **Settings tab:** the data folder for recordings, and the assignment of DAC output channels to signals. The right eye's CR X/Y, DPI X/Y, and pupil channel selectors appear only when the right eye is tracked.
 - **File menu:** Save Config, Load Config, and Exit. If the config changed, the program asks whether to save it on exit or before another config is loaded.
 - **Status bar:** frames received, frame rate, and missed frames.
 
@@ -129,7 +145,7 @@ Each subject has a TOML config file at `~/.dpidac/<subject>/config.toml`. It is 
 
 - the calibration parameters for each signal
 - the calibration analysis settings and volts-per-degree factors
-- the DAC channel assignments
+- the DAC channel assignments, in the `[output]` table (an older config without right-eye channels loads them as `None`)
 - the recording data folder
 
 The `config.toml` in the repo is only a sample. To create or inspect a config without starting the GUI:
@@ -154,7 +170,7 @@ Protocol: the client sends `HELLO;` and the server replies `OK;`. The client the
 | `recstart [prefix]` | Start binary recording. Without a prefix, the GUI's prefix is used. |
 | `recstop` | Stop binary recording. |
 
-During a session, frames are matched against fixation and button-press events, and new calibration parameters are fitted. Review the fit on the Calibration tab and accept it to apply it.
+During a session, frames are matched against fixation and button-press events, and new calibration parameters are fitted. Measurements and CR/DPI fits are kept separately for each tracked eye. Review the fit on the Calibration tab and accept it to apply it. Deleting a point in the point editor removes only that signal (CR or DPI) from the measurement; the measurement is dropped only when neither signal is left.
 
 ## Recording data
 
@@ -171,11 +187,11 @@ Files are written to the data folder set on the Settings tab. The folder is save
 <prefix>-yyyy-mm-dd-HHMMss.toml   copy of the config in effect when recording started
 ```
 
-The timestamp is the local time when the file was opened. An existing file is never overwritten. While a calibration session is active, the calibration values are written into the Extra fields before the frame is recorded:
+The timestamp is the local time when the file was opened. An existing file is never overwritten. Before each frame is recorded, the program writes values into the Extra fields:
 
-- `ints[8]`: DIO bits
-- `doubles[5]`, `doubles[6]`: volts per degree, x and y
-- `doubles[7]`, `doubles[8]`: fixation point x and y
+- `ints[8]`: DIO bits 0–7 only (every frame)
+- `doubles[5]`, `doubles[6]`: volts per degree, x and y (only while a calibration session is active)
+- `doubles[7]`, `doubles[8]`: fixation point x and y (only while a calibration session is active)
 
 The `.toml` copy reflects the settings at the start of the recording, including unsaved changes. Calibration changes made during the recording are not captured in it.
 
@@ -239,9 +255,23 @@ python recorder.py session1-2026-11-17-131605.dat
 
 In other environments, use the tables above. For example, in MATLAB: skip `header_size` bytes, then read records of `record_size` bytes.
 
+### Command-line tools
+
+`cvtbindat.py` works on a `.dat` recording, or on the live OpenIrisDPI stream with `--live`. Its commands examine bits 0–7 of one of the extra ints (`-e N`, default `ints[8]`, the DIO bits):
+
+- `bits`: lists frames where any of the given bits are set.
+- `when_bits_change`: lists the first record, then each frame where any of the given bits changes.
+
+```shell
+python cvtbindat.py -h                    # list commands
+python cvtbindat.py bits session1-2026-11-17-131605.dat 0 1
+python cvtbindat.py when_bits_change --live --address 127.0.0.1 --port 9003 0 1
+```
+
+With `--live`, frames are read until Ctrl-C, which prints a summary. The live stream carries the extra ints exactly as OpenIrisDPI sends them: the DIO bits in `ints[8]` of a recording are added by `gui.py`, so they are not in the live stream.
+
 **Known limitations:**
 
-- Only the left eye is fully supported for calibration and analog output. Both eyes are recorded, but right-eye output channels cannot yet be assigned in the GUI.
 - Writes are buffered, so if the program is killed (rather than exited normally) during a recording, up to about 0.7 s of data at 500 fps can be lost.
 - There is no automated test suite.
 
