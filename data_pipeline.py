@@ -11,7 +11,6 @@ class DataPipeline:
     def __init__(self, state:GlobalState, generator:EyeDataGenerator):
         self.state = state
         self.generator = generator
-        self.populate_extra = populate_extra
         self.last_frame = 0             # last frame number seen for frame_eye
         self.frame_eye = None           # eye whose frame numbers are used to count missed frames
 
